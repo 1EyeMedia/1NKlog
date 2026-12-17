@@ -790,6 +790,27 @@
   <div id="app-root"></div>
 
   <script type="module">
+    // Firebase Authentication (Google sign-in)
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+    import {
+      getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyB0N4JBRywdDLNiB2n5vO6303EeKUuma2M",
+      authDomain: "nklog-c42ef.firebaseapp.com",
+      projectId: "nklog-c42ef",
+      storageBucket: "nklog-c42ef.firebasestorage.app",
+      messagingSenderId: "172414617771",
+      appId: "1:172414617771:web:77e2aa573579c510388fee",
+      measurementId: "G-NC19WVD4GL"
+    };
+
+    const firebaseApp = initializeApp(firebaseConfig);
+    const auth = getAuth(firebaseApp);
+    const googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: "select_account" });
+
     const STORAGE_KEY = '1nk2data_logs_v2';
     const SETTINGS_KEY = '1nk2data_settings_v1';
 
@@ -919,7 +940,10 @@ Rules:
       confirmResetArmed: false,
       resetCountdown: 0,
       resetTimer: null,
-      resetTick: null
+      resetTick: null,
+      authUser: null,
+      authReady: false,
+      authError: ''
     };
 
     function parseDurationToSeconds(val) {
@@ -1137,6 +1161,9 @@ Rules:
             <span class="brand-text-fallback">1NKlog</span>
           </button>
           <div class="masthead-right">
+            ${state.authUser
+              ? `<button class="btn btn-sm btn-outline" onclick="window.__actions.switchTab('settings')">${esc(state.authUser.displayName || state.authUser.email || 'ACCOUNT')}</button>`
+              : `<button class="btn btn-sm btn-outline" onclick="window.__actions.switchTab('settings')">SIGN IN</button>`}
             <div class="parent-brand">
               <img src="${LOGO_PARENT_URL}" alt="1EyeMedia" class="parent-logo-img" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';" />
               <span class="parent-text-fallback">1EyeMedia</span>
@@ -1658,6 +1685,25 @@ Rules:
           <div class="date-bar"><h1 class="date-headline">SETTINGS</h1><span class="tag tabular">${Object.keys(state.logs).length} LOGGED DAYS</span></div>
           <div class="grid-stack stagger">
 
+            <section class="card card-accent">
+              <div class="card-head"><h2 class="section-title">ACCOUNT / GOOGLE</h2><span class="tag">${state.authReady ? (state.authUser ? 'SIGNED IN' : 'GUEST') : 'CONNECTING'}</span></div>
+              ${state.authUser ? `
+                <div class="set-row">
+                  <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+                    ${state.authUser.photoURL ? `<img src="${esc(state.authUser.photoURL)}" alt="" style="width:38px;height:38px;object-fit:cover;border:1px solid var(--border);">` : ''}
+                    <div style="min-width:0;"><div class="set-title">${esc(state.authUser.displayName || 'Google user')}</div><div class="set-sub">${esc(state.authUser.email || '')}</div></div>
+                  </div>
+                  <button class="btn btn-sm btn-outline" onclick="window.__actions.googleSignOut()">SIGN OUT</button>
+                </div>
+              ` : `
+                <div class="set-row">
+                  <div><div class="set-title">SIGN IN WITH GOOGLE</div><div class="set-sub">Authenticate your account. Your current logs remain stored locally in this browser.</div></div>
+                  <button class="btn btn-sm btn-invert" ${state.authReady ? '' : 'disabled'} onclick="window.__actions.googleSignIn()">CONTINUE WITH GOOGLE</button>
+                </div>
+              `}
+              ${state.authError ? `<div class="error-banner">${esc(state.authError)}</div>` : ''}
+            </section>
+
             <section class="card">
               <div class="card-head"><h2 class="section-title">APPEARANCE</h2></div>
               <div class="set-row">
@@ -1854,6 +1900,28 @@ Rules:
     }
 
     window.__actions = {
+      async googleSignIn() {
+        state.authError = '';
+        try {
+          await signInWithPopup(auth, googleProvider);
+        } catch (err) {
+          console.error('Google sign-in failed:', err);
+          state.authError = err?.code === 'auth/unauthorized-domain'
+            ? 'This website domain is not authorized in Firebase Authentication. Add the current hostname under Authentication → Settings → Authorized domains.'
+            : (err?.message || 'Google sign-in failed. Check Firebase Authentication settings.');
+          render();
+        }
+      },
+      async googleSignOut() {
+        state.authError = '';
+        try {
+          await signOut(auth);
+        } catch (err) {
+          console.error('Google sign-out failed:', err);
+          state.authError = err?.message || 'Sign-out failed.';
+          render();
+        }
+      },
       switchTab(tab) {
         state.activeTab = tab;
         state.confirmResetArmed = false;
@@ -2082,6 +2150,18 @@ Rules:
         render();
       }
     };
+
+    onAuthStateChanged(auth, user => {
+      state.authUser = user;
+      state.authReady = true;
+      state.authError = '';
+      render();
+    }, err => {
+      console.error('Firebase auth state error:', err);
+      state.authReady = true;
+      state.authError = err?.message || 'Unable to initialize Firebase Authentication.';
+      render();
+    });
 
     render();
   </script>
