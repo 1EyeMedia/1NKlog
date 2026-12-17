@@ -167,23 +167,13 @@
     .parent-brand {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
       flex-shrink: 0;
     }
 
-    .parent-by {
-      font-family: var(--font-mono);
-      font-size: 9px;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: var(--ink-muted);
-      line-height: 1;
-    }
-
     .parent-logo-img {
-      height: clamp(32px, 4.6vw, 44px);
+      height: clamp(40px, 6vw, 56px);
       width: auto;
-      max-width: 42vw;
+      max-width: 48vw;
       object-fit: contain;
       display: block;
       transition: filter 200ms ease;
@@ -1148,7 +1138,6 @@ Rules:
           </button>
           <div class="masthead-right">
             <div class="parent-brand">
-              <span class="parent-by">BY</span>
               <img src="${LOGO_PARENT_URL}" alt="1EyeMedia" class="parent-logo-img" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';" />
               <span class="parent-text-fallback">1EyeMedia</span>
             </div>
