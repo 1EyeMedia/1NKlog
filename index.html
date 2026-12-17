@@ -795,6 +795,10 @@
     import {
       getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+    import {
+      getFirestore, collection, doc, getDocs, setDoc, deleteDoc, onSnapshot,
+      writeBatch, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyB0N4JBRywdDLNiB2n5vO6303EeKUuma2M",
@@ -808,6 +812,7 @@
 
     const firebaseApp = initializeApp(firebaseConfig);
     const auth = getAuth(firebaseApp);
+    const db = getFirestore(firebaseApp);
     const googleProvider = new GoogleAuthProvider();
     googleProvider.setCustomParameters({ prompt: "select_account" });
 
@@ -903,11 +908,152 @@ Rules:
       }
     }
 
+    let cloudUnsubscribe = null;
+    let cloudWriteTimer = null;
+    let cloudWriteInProgress = false;
+
     function persistLogs() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state.logs));
       } catch (e) {
         console.error('Local save failed:', e);
+      }
+      if (state.authUser && state.cloudReady && !state.cloudApplying) {
+        clearTimeout(cloudWriteTimer);
+        cloudWriteTimer = setTimeout(() => syncLocalLogsToCloud(), 450);
+      }
+    }
+
+    function userLogsCollection(uid) {
+      return collection(db, 'users', uid, 'logs');
+    }
+
+    async function syncLocalLogsToCloud() {
+      const user = state.authUser;
+      if (!user || !state.cloudReady || cloudWriteInProgress) return;
+      cloudWriteInProgress = true;
+      state.syncStatus = 'SYNCING';
+      if (state.activeTab === 'settings') render();
+      try {
+        const entries = Object.entries(state.logs);
+        // Firestore batches are limited to 500 writes. Chunk large histories safely.
+        for (let i = 0; i < entries.length; i += 450) {
+          const batch = writeBatch(db);
+          entries.slice(i, i + 450).forEach(([date, log]) => {
+            batch.set(doc(userLogsCollection(user.uid), date), {
+              ...normalizeLog(log, date),
+              updatedAt: serverTimestamp()
+            });
+          });
+          await batch.commit();
+        }
+        state.syncStatus = 'SYNCED';
+        state.syncError = '';
+      } catch (err) {
+        console.error('Firestore sync failed:', err);
+        state.syncStatus = 'ERROR';
+        state.syncError = err?.message || 'Cloud sync failed. Your local data is still saved in this browser.';
+      } finally {
+        cloudWriteInProgress = false;
+        if (state.activeTab === 'settings') render();
+      }
+    }
+
+    async function deleteCloudLog(date) {
+      const user = state.authUser;
+      if (!user || !state.cloudReady) return;
+      try {
+        await deleteDoc(doc(userLogsCollection(user.uid), date));
+        state.syncStatus = 'SYNCED';
+        state.syncError = '';
+      } catch (err) {
+        console.error('Firestore delete failed:', err);
+        state.syncStatus = 'ERROR';
+        state.syncError = err?.message || 'Could not delete the cloud copy. Your local data has still been changed.';
+      }
+    }
+
+    async function connectCloudForUser(user) {
+      if (cloudUnsubscribe) { cloudUnsubscribe(); cloudUnsubscribe = null; }
+      clearTimeout(cloudWriteTimer);
+      state.cloudReady = false;
+      state.syncStatus = 'CONNECTING';
+      state.syncError = '';
+      render();
+      try {
+        const logsRef = userLogsCollection(user.uid);
+        const remoteSnapshot = await getDocs(logsRef);
+        const remoteLogs = {};
+        remoteSnapshot.forEach(snap => {
+          const data = snap.data();
+          if (!data.deleted) remoteLogs[snap.id] = normalizeLog(data, snap.id);
+        });
+
+        // First-login migration: keep this browser's existing local entries as canonical.
+        // If a cloud entry already exists for the same date, preserve that cloud version
+        // in a private migration-backup document before the local version is uploaded.
+        const merged = { ...remoteLogs };
+        const localLogs = { ...state.logs };
+        for (const [date, localLog] of Object.entries(localLogs)) {
+          if (remoteLogs[date] && JSON.stringify(remoteLogs[date]) !== JSON.stringify(normalizeLog(localLog, date))) {
+            const backupId = `${date}_${Date.now()}`;
+            await setDoc(doc(db, 'users', user.uid, 'migrationBackups', backupId), {
+              date,
+              cloudVersion: remoteLogs[date],
+              backedUpAt: serverTimestamp(),
+              note: 'Cloud version preserved before first-login local-data migration.'
+            });
+          }
+          merged[date] = normalizeLog(localLog, date);
+        }
+        state.logs = merged;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.logs)); }
+        catch (e) { console.error('Local migration save failed:', e); }
+
+        // Upload the merged history before listening for remote changes.
+        const mergedEntries = Object.entries(merged);
+        for (let i = 0; i < mergedEntries.length; i += 450) {
+          const batch = writeBatch(db);
+          mergedEntries.slice(i, i + 450).forEach(([date, log]) => {
+            batch.set(doc(logsRef, date), { ...log, updatedAt: serverTimestamp() });
+          });
+          await batch.commit();
+        }
+
+        state.cloudReady = true;
+        state.syncStatus = 'SYNCED';
+        state.syncError = '';
+        cloudUnsubscribe = onSnapshot(logsRef, snapshot => {
+          if (!state.authUser || state.authUser.uid !== user.uid) return;
+          const latest = {};
+          snapshot.forEach(snap => {
+            const data = snap.data();
+            if (!data.deleted) latest[snap.id] = normalizeLog(data, snap.id);
+          });
+          // The initial migration has already uploaded local-only entries. From this
+          // point onward, Firestore is authoritative so deletions on another device
+          // also propagate instead of being resurrected from stale local storage.
+          state.cloudApplying = true;
+          state.logs = latest;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.logs)); }
+          catch (e) { console.error('Local snapshot save failed:', e); }
+          state.cloudApplying = false;
+          state.syncStatus = 'SYNCED';
+          state.syncError = '';
+          render();
+        }, err => {
+          console.error('Firestore listener failed:', err);
+          state.syncStatus = 'ERROR';
+          state.syncError = err?.message || 'Live cloud updates stopped. Local data remains available.';
+          render();
+        });
+        render();
+      } catch (err) {
+        console.error('Firestore connection failed:', err);
+        state.cloudReady = false;
+        state.syncStatus = 'ERROR';
+        state.syncError = err?.message || 'Could not connect to Firestore. Check database rules and configuration.';
+        render();
       }
     }
 
@@ -943,7 +1089,11 @@ Rules:
       resetTick: null,
       authUser: null,
       authReady: false,
-      authError: ''
+      authError: '',
+      cloudReady: false,
+      cloudApplying: false,
+      syncStatus: 'LOCAL ONLY',
+      syncError: ''
     };
 
     function parseDurationToSeconds(val) {
@@ -1686,12 +1836,12 @@ Rules:
           <div class="grid-stack stagger">
 
             <section class="card card-accent">
-              <div class="card-head"><h2 class="section-title">ACCOUNT / GOOGLE</h2><span class="tag">${state.authReady ? (state.authUser ? 'SIGNED IN' : 'GUEST') : 'CONNECTING'}</span></div>
+              <div class="card-head"><h2 class="section-title">ACCOUNT / GOOGLE</h2><span class="tag">${state.authReady ? (state.authUser ? state.syncStatus : 'GUEST') : 'CONNECTING'}</span></div>
               ${state.authUser ? `
                 <div class="set-row">
                   <div style="display:flex;align-items:center;gap:12px;min-width:0;">
                     ${state.authUser.photoURL ? `<img src="${esc(state.authUser.photoURL)}" alt="" style="width:38px;height:38px;object-fit:cover;border:1px solid var(--border);">` : ''}
-                    <div style="min-width:0;"><div class="set-title">${esc(state.authUser.displayName || 'Google user')}</div><div class="set-sub">${esc(state.authUser.email || '')}</div></div>
+                    <div style="min-width:0;"><div class="set-title">${esc(state.authUser.displayName || 'Google user')}</div><div class="set-sub">${esc(state.authUser.email || '')}<br>Cloud storage: ${state.cloudReady ? 'ACTIVE · Firestore' : 'CONNECTING…'}</div></div>
                   </div>
                   <button class="btn btn-sm btn-outline" onclick="window.__actions.googleSignOut()">SIGN OUT</button>
                 </div>
@@ -1702,6 +1852,8 @@ Rules:
                 </div>
               `}
               ${state.authError ? `<div class="error-banner">${esc(state.authError)}</div>` : ''}
+              ${state.authUser ? `<div class="set-sub" style="margin-top:10px;">${state.syncStatus === 'SYNCED' ? 'Your journal is backed up to Firestore and syncs across devices signed into this account.' : state.syncStatus === 'SYNCING' || state.syncStatus === 'CONNECTING' ? 'Connecting and synchronising your journal with Firestore. Keep this page open.' : 'Cloud sync needs attention. Your browser copy remains saved.'}</div>` : ''}
+              ${state.syncError ? `<div class="error-banner" style="margin-top:10px;">${esc(state.syncError)}</div>` : ''}
             </section>
 
             <section class="card">
@@ -2038,8 +2190,10 @@ Rules:
         state.activeTab = 'today'; render();
       },
       deleteEditorDate() {
-        delete state.logs[state.editorDate];
+        const deletedDate = state.editorDate;
+        delete state.logs[deletedDate];
         persistLogs();
+        deleteCloudLog(deletedDate);
         state.editorDraft = emptyLog(state.editorDate);
         toast(`DELETED ${formatShortDate(state.editorDate)}`);
         render();
@@ -2143,8 +2297,10 @@ Rules:
       executeReset() {
         clearTimeout(state.resetTimer);
         clearInterval(state.resetTick);
+        const datesToDelete = Object.keys(state.logs);
         state.logs = {};
         persistLogs();
+        datesToDelete.forEach(date => deleteCloudLog(date));
         state.confirmResetArmed = false;
         toast('ALL LOCAL DATA DELETED');
         render();
@@ -2155,7 +2311,16 @@ Rules:
       state.authUser = user;
       state.authReady = true;
       state.authError = '';
-      render();
+      if (user) {
+        connectCloudForUser(user);
+      } else {
+        if (cloudUnsubscribe) { cloudUnsubscribe(); cloudUnsubscribe = null; }
+        clearTimeout(cloudWriteTimer);
+        state.cloudReady = false;
+        state.syncStatus = 'LOCAL ONLY';
+        state.syncError = '';
+        render();
+      }
     }, err => {
       console.error('Firebase auth state error:', err);
       state.authReady = true;
