@@ -729,6 +729,21 @@
       animation: viewFadeSlide 180ms var(--ease-spring) both;
     }
 
+
+    /* 1NKlog first-run onboarding drawer */
+    .guide-launch{position:fixed;right:18px;bottom:calc(88px + env(safe-area-inset-bottom));z-index:55;box-shadow:0 4px 18px rgba(0,0,0,.2)}
+    .guide-backdrop{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.62);display:flex;justify-content:flex-end}
+    .guide-panel{width:min(460px,100%);height:100%;overflow-y:auto;background:var(--bg);color:var(--ink);border-left:1px solid var(--border-strong);padding:20px;animation:guideIn .2s ease both}
+    @keyframes guideIn{from{transform:translateX(24px);opacity:.7}to{transform:translateX(0);opacity:1}}
+    .guide-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--border-strong);margin-bottom:16px}
+    .guide-step{display:grid;grid-template-columns:32px minmax(0,1fr);gap:12px;padding:14px 0;border-bottom:1px solid var(--border)}
+    .guide-num{width:29px;height:29px;display:grid;place-items:center;border:1px solid var(--border-strong);font-family:var(--font-mono)}
+    .guide-title{font-family:var(--font-display);font-size:16px;letter-spacing:.04em;text-transform:uppercase;margin:0 0 5px}
+    .guide-copy{color:var(--ink-muted);font-size:12.5px;line-height:1.6;margin:0}
+    .guide-tip{margin-top:14px;padding:12px;border:1px dashed var(--border-strong);color:var(--ink-muted);font-size:11.5px;line-height:1.6}
+    .guide-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    body.guide-open{overflow:hidden}
+
     @media (min-width: 640px) {
       .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .kpi-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -1093,7 +1108,9 @@ Rules:
       cloudReady: false,
       cloudApplying: false,
       syncStatus: 'LOCAL ONLY',
-      syncError: ''
+      syncError: '',
+      guideOpen: false,
+      showGuideButton: localStorage.getItem('1nklog_show_guide_button_v1') !== '0'
     };
 
     function parseDurationToSeconds(val) {
@@ -1878,6 +1895,22 @@ Rules:
             </section>
 
             <section class="card card-accent">
+              <div class="card-head"><h2 class="section-title">HELP &amp; TUTORIAL</h2><span class="tag">PREFERENCES</span></div>
+              <div class="set-row">
+                <div><div class="set-title">HOW TO USE BUTTON</div><div class="set-sub">Show or hide the floating tutorial shortcut. You can still reopen the guide from this setting at any time.</div></div>
+                <div class="seg-group" style="--seg-count:2;--seg-idx:${state.showGuideButton ? 0 : 1};">
+                  <div class="seg-pill"></div>
+                  <button class="seg-btn ${state.showGuideButton ? 'active' : ''}" onclick="window.__actions.setGuideButton(true)">SHOW</button>
+                  <button class="seg-btn ${!state.showGuideButton ? 'active' : ''}" onclick="window.__actions.setGuideButton(false)">HIDE</button>
+                </div>
+              </div>
+              <div class="set-row">
+                <div><div class="set-title">OPEN TUTORIAL</div><div class="set-sub">Launch the walkthrough whenever you need a refresher.</div></div>
+                <button class="btn btn-sm btn-outline" onclick="window.__actions.openGuide()">OPEN GUIDE</button>
+              </div>
+            </section>
+
+            <section class="card card-accent">
               <div class="card-head"><h2 class="section-title">DATA VAULT &amp; BACKUP</h2></div>
               <div class="set-row">
                 <div><div class="set-title">EXPORT JSON BACKUP</div><div class="set-sub">Download all saved logs as a <code>.json</code> file</div></div>
@@ -1971,6 +2004,26 @@ Rules:
       });
     }
 
+    function renderGuide() {
+      if (!state.guideOpen) return '';
+      return `
+        <div class="guide-backdrop" role="dialog" aria-modal="true" aria-label="1NKlog getting started guide" onclick="if(event.target===this)window.__actions.closeGuide()">
+          <aside class="guide-panel">
+            <div class="guide-head"><div><div class="section-meta">1NKLOG / QUICK START</div><h2 class="date-headline" style="font-size:27px;margin-top:5px;">YOUR FIRST LOG</h2></div><button class="btn-icon" onclick="window.__actions.closeGuide()" aria-label="Close guide">×</button></div>
+            <p class="set-sub" style="margin:0 0 12px;">Turn a photo of your handwritten notebook into a structured daily record using an image-capable AI.</p>
+            <div class="guide-step"><span class="guide-num">01</span><div><h3 class="guide-title">Open AI Sync</h3><p class="guide-copy">In 1NKlog, select the AI SYNC tab. This is where you import a notebook page.</p><div class="guide-actions"><button class="btn btn-sm btn-outline" onclick="window.__actions.guideGo('sync')">OPEN AI SYNC →</button></div></div></div>
+            <div class="guide-step"><span class="guide-num">02</span><div><h3 class="guide-title">Copy the Master Prompt</h3><p class="guide-copy">Tap COPY MASTER PROMPT. It instructs the AI to read your handwriting and return data in the format 1NKlog can understand.</p><div class="guide-actions"><button class="btn btn-sm btn-invert" onclick="window.__actions.copyPrompt()">COPY MASTER PROMPT</button></div></div></div>
+            <div class="guide-step"><span class="guide-num">03</span><div><h3 class="guide-title">Upload your notebook photo</h3><p class="guide-copy">Open ChatGPT, Gemini, Claude, or another image-capable AI. Attach a clear photo of your physical notebook page, paste the Master Prompt, and send them together. Keep the date and handwriting visible.</p></div></div>
+            <div class="guide-step"><span class="guide-num">04</span><div><h3 class="guide-title">Copy the AI response</h3><p class="guide-copy">Copy the complete structured JSON returned by the AI. If it adds explanations, ask it to return only raw JSON without markdown.</p></div></div>
+            <div class="guide-step"><span class="guide-num">05</span><div><h3 class="guide-title">Paste into 1NKlog</h3><p class="guide-copy">Return to AI SYNC, paste the response into PASTE AI REPLY, then select EXTRACT &amp; VERIFY.</p></div></div>
+            <div class="guide-step"><span class="guide-num">06</span><div><h3 class="guide-title">Verify and save</h3><p class="guide-copy">Review the date, running, gym, meals, habits and tasks. Correct recognition errors, then select SAVE DAY.</p></div></div>
+            <div class="guide-step"><span class="guide-num">07</span><div><h3 class="guide-title">Track your progress</h3><p class="guide-copy">TODAY shows your daily record, ANALYTICS shows trends, and SETTINGS lets you manage your account and export a JSON backup.</p></div></div>
+            <div class="guide-tip"><b>ACCOUNT &amp; CLOUD STORAGE</b><br>Sign in with Google from SETTINGS → ACCOUNT / GOOGLE. When signed in and the status shows SYNCED, your journal is backed up to your private Firestore account and can sync across devices. Until then, entries remain in this browser.<br><br><b>IMPORTANT</b><br>Always verify AI-extracted dates and numbers. Do not upload sensitive notebook content to an AI service unless you are comfortable with that service's data practices.</div>
+            <div class="guide-actions" style="margin-top:18px;"><button class="btn btn-invert btn-full" onclick="window.__actions.guideGo('sync')">START WITH AI SYNC →</button><button class="btn btn-outline btn-full" onclick="window.__actions.closeGuide(true)">GOT IT — DON'T SHOW AUTOMATICALLY</button></div>
+          </aside>
+        </div>`;
+    }
+
     function render() {
       const root = document.getElementById('app-root');
       if (!root) return;
@@ -1987,6 +2040,8 @@ Rules:
       root.innerHTML = `
         <div class="app-shell">
           ${renderMasthead()}
+          ${state.showGuideButton ? `<button class="guide-launch btn btn-invert" onclick="window.__actions.openGuide()">HOW TO USE ?</button>` : ''}
+          ${renderGuide()}
           <div class="workspace-body">
             <aside class="sidebar" aria-label="Primary navigation">
               <nav class="sidebar-nav" style="--nav-idx:${navIdx};">
@@ -2052,6 +2107,14 @@ Rules:
     }
 
     window.__actions = {
+      setGuideButton(enabled) {
+        state.showGuideButton = !!enabled;
+        localStorage.setItem('1nklog_show_guide_button_v1', state.showGuideButton ? '1' : '0');
+        render();
+      },
+      openGuide() { state.guideOpen = true; document.body.classList.add('guide-open'); render(); },
+      closeGuide(dismiss = false) { state.guideOpen = false; document.body.classList.remove('guide-open'); if (dismiss) localStorage.setItem('1nklog_guide_dismissed_v1','1'); render(); },
+      guideGo(tab) { state.activeTab = tab; state.guideOpen = false; document.body.classList.remove('guide-open'); render(); window.scrollTo({top:0,behavior:'smooth'}); },
       async googleSignIn() {
         state.authError = '';
         try {
@@ -2329,6 +2392,11 @@ Rules:
     });
 
     render();
+    if (state.showGuideButton && !localStorage.getItem('1nklog_guide_dismissed_v1')) {
+      state.guideOpen = true;
+      document.body.classList.add('guide-open');
+      render();
+    }
   </script>
 </body>
 </html>
